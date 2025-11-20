@@ -14,6 +14,7 @@ app.use(
     origin: [
       "http://localhost:3000",
       "http://localhost:3001",
+      "https://tinylink-frontend-one.vercel.app", // Added your exact frontend domain
       "https://tinylink2-frontend.vercel.app",
       "https://*.vercel.app",
     ],

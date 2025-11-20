@@ -1,15 +1,20 @@
+require("dotenv").config();
+
 const express = require("express");
 const cors = require("cors");
 const { Pool } = require("pg");
 
 const app = express();
 
-// CORS - Allow Vercel frontend
+console.log("DATABASE_URL loaded:", !!process.env.DATABASE_URL);
+console.log("PORT:", process.env.PORT);
+
 app.use(
   cors({
     origin: [
+      "http://localhost:3000",
       "http://localhost:3001",
-      "https://your-frontend-app.vercel.app",
+      "https://tinylink2-frontend.vercel.app",
       "https://*.vercel.app",
     ],
     credentials: true,
@@ -17,27 +22,46 @@ app.use(
 );
 
 app.use(express.json());
-// Database configuration
+
 const db = new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: {
     rejectUnauthorized: false,
   },
+  connectionTimeoutMillis: 10000,
+  idleTimeoutMillis: 30000,
+  max: 20,
 });
 
-// Test database connection
 db.query("SELECT NOW()")
-  .then(() => console.log("Database connected successfully"))
-  .catch((err) => console.log("Database connection failed:", err));
+  .then((result) => {
+    console.log("Database connected successfully at:", result.rows[0].now);
+  })
+  .catch((err) => {
+    console.log("Database connection failed:", err.message);
+    console.log("Check your DATABASE_URL in .env file");
+  });
 
 // ==================== API ENDPOINTS ====================
 
 // 1. HEALTH CHECK
-app.get("/healthz", (req, res) => {
-  res.status(200).json({
-    ok: true,
-    version: "1.0",
-  });
+app.get("/healthz", async (req, res) => {
+  try {
+    await db.query("SELECT 1");
+    res.status(200).json({
+      ok: true,
+      version: "1.0",
+      database: "connected",
+      timestamp: new Date().toISOString(),
+    });
+  } catch (error) {
+    res.status(500).json({
+      ok: false,
+      version: "1.0",
+      database: "disconnected",
+      error: error.message,
+    });
+  }
 });
 
 // 2. CREATE SHORT LINK
@@ -45,7 +69,12 @@ app.post("/api/links", async (req, res) => {
   try {
     const { longurl, shortcode } = req.body;
 
-    // Validate URL format
+    if (!longurl || !shortcode) {
+      return res.status(400).json({
+        error_msg: "Missing required fields: longurl and shortcode",
+      });
+    }
+
     try {
       new URL(longurl);
     } catch (error) {
@@ -54,7 +83,6 @@ app.post("/api/links", async (req, res) => {
       });
     }
 
-    // Validate short code format
     const codeRegex = /^[A-Za-z0-9]{6,8}$/;
     if (!codeRegex.test(shortcode)) {
       return res.status(400).json({
@@ -63,7 +91,6 @@ app.post("/api/links", async (req, res) => {
       });
     }
 
-    // Check if short code already exists
     const existing = await db.query(
       "SELECT * FROM links WHERE short_code = $1",
       [shortcode]
@@ -75,7 +102,6 @@ app.post("/api/links", async (req, res) => {
       });
     }
 
-    // Insert into database
     const result = await db.query(
       `INSERT INTO links (short_code, long_url, clicks, created_at, last_clicked_at) 
        VALUES ($1, $2, $3, $4, $5) RETURNING *`,
@@ -175,7 +201,6 @@ app.get("/:code", async (req, res) => {
     const linkData = result.rows[0];
     const longUrl = linkData.long_url;
 
-    // Update click count
     await db.query(
       "UPDATE links SET clicks = clicks + 1, last_clicked_at = NOW() WHERE short_code = $1",
       [code]
